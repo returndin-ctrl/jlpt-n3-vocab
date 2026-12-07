@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Batch-generate N3 vocab card images via Google Gemini Imagen.
+"""Batch-generate N3 vocab card images via Google Gemini image model.
+
+Uses generate_content with `gemini-2.5-flash-image` (works on free
+Developer API keys from AI Studio; the older `generate_images` /
+Imagen 3 path is only enabled on Vertex / Enterprise).
 
 Usage:
   pip install google-genai pillow
   export GEMINI_API_KEY=AIza...
   python scripts/generate_images_gemini.py                 # default: id 1..5
   python scripts/generate_images_gemini.py --start 1 --end 100
-  python scripts/generate_images_gemini.py --model imagen-3.0-generate-002
+  python scripts/generate_images_gemini.py --model gemini-2.5-flash-image
 
 Reads image-prompts.json at repo root. Writes images/{id:04d}.jpg.
 Skips files that already exist unless --overwrite.
@@ -45,18 +49,27 @@ def build_prompt(style_prefix: str, item: dict) -> str:
     return (
         f'{style_prefix}. Subject: {item["subject"]}. '
         f'Depicting the Japanese word "{item["word"]}" '
-        f'({item["reading"]}) meaning "{item["meaning"]}".'
+        f'({item["reading"]}) meaning "{item["meaning"]}". '
+        f'Square 1:1 composition.'
     )
+
+
+def extract_image_bytes(resp) -> bytes | None:
+    for cand in (resp.candidates or []):
+        for part in (cand.content.parts or []):
+            data = getattr(part, "inline_data", None)
+            if data and getattr(data, "data", None):
+                return data.data
+    return None
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--start", type=int, default=1)
     ap.add_argument("--end", type=int, default=5)
-    ap.add_argument("--model", default="imagen-3.0-generate-002",
-                    help="imagen-3.0-generate-002 | imagen-4.0-generate-001 (if available)")
-    ap.add_argument("--aspect", default="1:1", choices=["1:1", "3:4", "4:3", "16:9", "9:16"])
-    ap.add_argument("--delay", type=float, default=0.8, help="seconds between calls (Gemini has per-min quota)")
+    ap.add_argument("--model", default="gemini-2.5-flash-image",
+                    help="gemini-2.5-flash-image | gemini-2.0-flash-preview-image-generation")
+    ap.add_argument("--delay", type=float, default=0.8, help="seconds between calls")
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
 
@@ -80,7 +93,7 @@ def main() -> int:
 
     IMAGES_DIR.mkdir(exist_ok=True)
 
-    print(f"Model {args.model}  aspect={args.aspect}  range={args.start}..{args.end}  total={len(items)}")
+    print(f"Model {args.model}  range={args.start}..{args.end}  total={len(items)}")
     ok = skipped = failed = 0
     t0 = time.time()
     for it in items:
@@ -94,19 +107,18 @@ def main() -> int:
         print(f"{tag} ... ", end="", flush=True)
         t = time.time()
         try:
-            resp = client.models.generate_images(
+            resp = client.models.generate_content(
                 model=args.model,
-                prompt=prompt,
-                config=types.GenerateImagesConfig(
-                    number_of_images=1,
-                    aspect_ratio=args.aspect,
+                contents=[prompt],
+                config=types.GenerateContentConfig(
+                    response_modalities=["IMAGE"],
                 ),
             )
-            if not resp.generated_images:
-                print("NO IMAGES (likely safety filter)")
+            img_bytes = extract_image_bytes(resp)
+            if not img_bytes:
+                print("NO IMAGE in response (safety filter or model refused)")
                 failed += 1
                 continue
-            img_bytes = resp.generated_images[0].image.image_bytes
             img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
             img.save(out, "JPEG", quality=88, optimize=True)
             print(f"ok ({time.time()-t:.1f}s, {out.stat().st_size//1024}KB)")
