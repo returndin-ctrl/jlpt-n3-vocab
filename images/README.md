@@ -18,6 +18,20 @@
 
 ## 使用方式
 
+請跑 `scripts/generate_images.py`（詳見 `scripts/README.md`）。該腳本會：
+
+1. 讀根目錄的 `image-prompts.json`
+2. 對每個 id 呼叫 OpenAI `gpt-image-1` 生圖
+3. 存到 `images/{id:04d}.jpg`
+4. 已存在的檔案跳過，可中斷重跑
+
+```bash
+pip install openai pillow
+export OPENAI_API_KEY=sk-...
+python scripts/generate_images.py                 # 預設 id 1~100
+python scripts/generate_images.py --start 1 --end 50
+```
+
 app 在 `index.html` 內以下片段載入：
 
 ```js
