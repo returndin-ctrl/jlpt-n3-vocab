@@ -1,4 +1,4 @@
-const CACHE = 'n3-vocab-v24';
+const CACHE = 'n3-vocab-v25';
 const STATIC = ['./manifest.json'];
 
 self.addEventListener('install', e => {
